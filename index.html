@@ -73,7 +73,6 @@
     font-weight: 500;
   }
 
-  /* ?mode=wallpaper 파라미터 사용 시 버튼까지 완전 숨김 */
   body.wallpaper-mode #editorUI { display: none !important; }
 
   /* PC 플로팅 사이드바 편집 UI */
@@ -85,14 +84,12 @@
     background: rgba(15, 23, 42, 0.78); backdrop-filter: blur(12px);
     border: 1px solid rgba(255, 255, 255, 0.18); color: #f8fafc;
     padding: 9px 15px; border-radius: 999px; font-size: 13px; font-weight: 600;
-    cursor: pointer; opacity: 0.22; transition: opacity 0.25s ease, transform 0.2s ease;
+    cursor: pointer; opacity: 0.22; transition: opacity 0.25s ease;
   }
-  .toggle-btn:hover, .toggle-btn.active {
-    opacity: 1;
-  }
+  .toggle-btn:hover, .toggle-btn.active { opacity: 1; }
 
   #panel {
-    position: fixed; top: 64px; right: 20px; width: 340px;
+    position: fixed; top: 64px; right: 20px; width: 350px;
     max-height: calc(100vh - 84px); pointer-events: auto;
     background: rgba(11, 15, 25, 0.88); backdrop-filter: blur(18px);
     border: 1px solid rgba(255, 255, 255, 0.15);
@@ -109,7 +106,30 @@
   .section-title {
     font-size: 11px; font-weight: 700; color: #94a3b8;
     letter-spacing: 0.5px; margin-bottom: 8px;
+    display: flex; justify-content: space-between; align-items: center;
   }
+  .sync-badge {
+    font-size: 10px; padding: 2px 7px; border-radius: 999px;
+    background: rgba(148, 163, 184, 0.2); color: #cbd5e1;
+  }
+  .sync-badge.connected {
+    background: rgba(16, 185, 129, 0.22); color: #6ee7b7;
+  }
+
+  /* 가상 데스크톱 선택 탭 */
+  .desktop-tabs {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+  }
+  .desk-tab {
+    background: rgba(30, 41, 59, 0.85); color: #cbd5e1;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px; padding: 8px 4px; font-size: 12px; font-weight: 700;
+    cursor: pointer; transition: all 0.15s ease;
+  }
+  .desk-tab.active {
+    background: #2563eb; color: #fff; border-color: #60a5fa;
+  }
+
   .upload-row { display: flex; gap: 8px; }
   .btn {
     border: none; border-radius: 10px; padding: 11px 13px;
@@ -203,7 +223,20 @@
 
     <div id="panel" class="collapsed">
       <div>
-        <div class="section-title">1. PC 배경 업로드 (자동 저장)</div>
+        <div class="section-title">
+          <span>가상 데스크톱 프로필</span>
+          <span class="sync-badge" id="syncBadge">수동 전환 모드</span>
+        </div>
+        <div class="desktop-tabs" id="desktopTabs">
+          <button class="desk-tab active" data-desk="1">데스크톱 1</button>
+          <button class="desk-tab" data-desk="2">데스크톱 2</button>
+          <button class="desk-tab" data-desk="3">데스크톱 3</button>
+          <button class="desk-tab" data-desk="4">데스크톱 4</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">1. 현재 데스크톱 배경 업로드</div>
         <div class="upload-row">
           <label class="btn btn-upload" for="fileInput">📁 사진 / 동영상 선택</label>
           <button class="btn btn-reset" id="resetDefaultBtn">기본 배경</button>
@@ -267,7 +300,7 @@
       </div>
 
       <div>
-        <div class="section-title">3. 저장된 배경 기록 (클릭해서 전환)</div>
+        <div class="section-title">3. 저장된 배경 기록 (클릭해서 현재 데스크톱에 적용)</div>
         <div id="historyList"></div>
       </div>
     </div>
@@ -275,10 +308,11 @@
 
 <script>
 (() => {
-  const isWallpaperMode = new URLSearchParams(location.search).get('mode') === 'wallpaper';
+  const params = new URLSearchParams(location.search);
+  const isWallpaperMode = params.get('mode') === 'wallpaper';
   if (isWallpaperMode) document.body.classList.add('wallpaper-mode');
 
-  const STORAGE_KEY = 'lws_pc_config_v1';
+  const STORAGE_PREFIX = 'lws_pc_config_d';
   const DB_NAME = 'LiveWallpaperStudioPC_v1';
   const STORE_NAME = 'media';
 
@@ -294,7 +328,8 @@
     parallax: true
   };
 
-  let config = loadConfig();
+  let activeDesktop = Math.max(1, Number(params.get('desktop')) || 1);
+  let config = loadConfig(activeDesktop);
   let currentMediaId = '__init__';
   let currentObjectUrl = null;
   let historyUrls = [];
@@ -321,9 +356,9 @@
     showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2200);
   }
 
-  function loadConfig() {
+  function loadConfig(deskNum) {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(STORAGE_PREFIX + deskNum);
       return raw ? { ...defaultConfig, ...JSON.parse(raw) } : { ...defaultConfig };
     } catch {
       return { ...defaultConfig };
@@ -331,7 +366,7 @@
   }
 
   function saveConfig() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    localStorage.setItem(STORAGE_PREFIX + activeDesktop, JSON.stringify(config));
   }
 
   /* IndexedDB 헬퍼 */
@@ -452,6 +487,61 @@
       mediaLayer.style.transform = 'none';
     }
     if (rebuildParticles) initParticles();
+  }
+
+  /* 가상 데스크톱 프로필 전환 */
+  async function switchDesktop(deskNum, fromWatcher = false) {
+    const nextNum = Math.max(1, Number(deskNum) || 1);
+    if (nextNum === activeDesktop && fromWatcher) return;
+
+    activeDesktop = nextNum;
+    config = loadConfig(activeDesktop);
+    syncEditorControls();
+    applyVisualSettings(true);
+    await applyActiveMedia(true);
+    await renderHistory();
+
+    if (fromWatcher) {
+      const panel = document.getElementById('panel');
+      if (panel && !panel.classList.contains('collapsed')) {
+        showToast(`데스크톱 ${activeDesktop} 배경 적용됨`);
+      }
+    }
+  }
+
+  /* Windows 가상 데스크톱 감지 브릿지 폴링 */
+  let watcherFailCount = 0;
+  async function pollWindowsVirtualDesktop() {
+    const badge = document.getElementById('syncBadge');
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 500);
+      const res = await fetch('http://127.0.0.1:19847/desktop', {
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+
+      if (res.ok) {
+        const data = await res.json();
+        watcherFailCount = 0;
+        if (badge) {
+          badge.textContent = `자동 연동 중 (데스크톱 ${data.desktop})`;
+          badge.classList.add('connected');
+        }
+        if (data.desktop && data.desktop !== activeDesktop) {
+          await switchDesktop(data.desktop, true);
+        }
+      }
+    } catch {
+      watcherFailCount++;
+      if (badge) {
+        badge.textContent = '수동 전환 모드';
+        badge.classList.remove('connected');
+      }
+    }
+    const nextDelay = watcherFailCount > 3 ? 2500 : 350;
+    setTimeout(pollWindowsVirtualDesktop, nextDelay);
   }
 
   /* 시계 업데이트 */
@@ -640,7 +730,6 @@
     }
   }
 
-  /* 일시정지 및 복구 제어 */
   window.setPaused = (paused) => {
     isPaused = Boolean(paused);
     if (isPaused) {
@@ -655,15 +744,6 @@
   document.addEventListener('visibilitychange', () => {
     window.setPaused(document.hidden);
   });
-
-  /* Sucrose Wallpaper Engine 사용자 지정 속성 연동 대비 */
-  window.SucrosePropertyListener = (name, val) => {
-    if (name in config) {
-      config[name] = val;
-      saveConfig();
-      applyVisualSettings(name === 'particleType' || name === 'density');
-    }
-  };
 
   /* 편집 UI 바인딩 */
   async function renderHistory() {
@@ -724,11 +804,32 @@
         saveConfig();
         await applyActiveMedia(true);
         await renderHistory();
-        showToast('배경이 변경되었습니다.');
+        showToast(`데스크톱 ${activeDesktop} 배경이 변경되었습니다.`);
       };
 
       listEl.appendChild(card);
     }
+  }
+
+  function syncEditorControls() {
+    if (isWallpaperMode) return;
+
+    document.querySelectorAll('.desk-tab').forEach(btn => {
+      btn.classList.toggle('active', Number(btn.dataset.desk) === activeDesktop);
+    });
+
+    document.getElementById('particleType').value = config.particleType;
+    document.getElementById('fitMode').value = config.fitMode;
+    document.getElementById('density').value = config.density;
+    document.getElementById('speed').value = config.speed;
+    document.getElementById('dim').value = config.dim;
+    document.getElementById('clockPos').value = config.clockPos;
+    document.getElementById('showClock').checked = config.showClock;
+    document.getElementById('parallax').checked = config.parallax;
+
+    document.getElementById('densityVal').textContent = config.density;
+    document.getElementById('speedVal').textContent = `${Number(config.speed).toFixed(1)}x`;
+    document.getElementById('dimVal').textContent = `${config.dim}%`;
   }
 
   function setupEditor() {
@@ -739,31 +840,11 @@
     const fileInput = document.getElementById('fileInput');
     const resetBtn = document.getElementById('resetDefaultBtn');
 
-    const particleType = document.getElementById('particleType');
-    const fitMode = document.getElementById('fitMode');
-    const density = document.getElementById('density');
-    const speed = document.getElementById('speed');
-    const dim = document.getElementById('dim');
-    const clockPos = document.getElementById('clockPos');
-    const showClock = document.getElementById('showClock');
-    const parallax = document.getElementById('parallax');
+    syncEditorControls();
 
-    const densityVal = document.getElementById('densityVal');
-    const speedVal = document.getElementById('speedVal');
-    const dimVal = document.getElementById('dimVal');
-
-    particleType.value = config.particleType;
-    fitMode.value = config.fitMode;
-    density.value = config.density;
-    speed.value = config.speed;
-    dim.value = config.dim;
-    clockPos.value = config.clockPos;
-    showClock.checked = config.showClock;
-    parallax.checked = config.parallax;
-
-    densityVal.textContent = config.density;
-    speedVal.textContent = `${Number(config.speed).toFixed(1)}x`;
-    dimVal.textContent = `${config.dim}%`;
+    document.querySelectorAll('.desk-tab').forEach(btn => {
+      btn.onclick = () => switchDesktop(Number(btn.dataset.desk), false);
+    });
 
     toggleBtn.onclick = () => {
       const collapsed = panel.classList.toggle('collapsed');
@@ -771,7 +852,8 @@
       toggleBtn.textContent = collapsed ? '⚙️ 설정' : '✕ 닫기';
     };
 
-    const bind = (el, key, parser, rebuild = false, onLabel = null) => {
+    const bind = (id, key, parser, rebuild = false, onLabel = null) => {
+      const el = document.getElementById(id);
       el.addEventListener('input', () => {
         config[key] = parser(el);
         if (onLabel) onLabel(config[key]);
@@ -780,14 +862,14 @@
       });
     };
 
-    bind(particleType, 'particleType', el => el.value, true);
-    bind(fitMode, 'fitMode', el => el.value, false);
-    bind(density, 'density', el => Number(el.value), true, v => densityVal.textContent = v);
-    bind(speed, 'speed', el => Number(el.value), false, v => speedVal.textContent = `${v.toFixed(1)}x`);
-    bind(dim, 'dim', el => Number(el.value), false, v => dimVal.textContent = `${v}%`);
-    bind(clockPos, 'clockPos', el => el.value, false);
-    bind(showClock, 'showClock', el => el.checked, false);
-    bind(parallax, 'parallax', el => el.checked, false);
+    bind('particleType', 'particleType', el => el.value, true);
+    bind('fitMode', 'fitMode', el => el.value, false);
+    bind('density', 'density', el => Number(el.value), true, v => document.getElementById('densityVal').textContent = v);
+    bind('speed', 'speed', el => Number(el.value), false, v => document.getElementById('speedVal').textContent = `${v.toFixed(1)}x`);
+    bind('dim', 'dim', el => Number(el.value), false, v => document.getElementById('dimVal').textContent = `${v}%`);
+    bind('clockPos', 'clockPos', el => el.value, false);
+    bind('showClock', 'showClock', el => el.checked, false);
+    bind('parallax', 'parallax', el => el.checked, false);
 
     fileInput.onchange = async (e) => {
       const file = e.target.files && e.target.files[0];
@@ -801,7 +883,7 @@
         saveConfig();
         await applyActiveMedia(true);
         await renderHistory();
-        showToast('배경이 자동 저장되었습니다.');
+        showToast(`데스크톱 ${activeDesktop}에 배경이 저장되었습니다.`);
       } catch {
         showToast('저장에 실패했습니다. 파일 용량을 확인해 주세요.');
       } finally {
@@ -814,7 +896,7 @@
       saveConfig();
       await applyActiveMedia(true);
       await renderHistory();
-      showToast('기본 오로라 배경으로 변경되었습니다.');
+      showToast(`데스크톱 ${activeDesktop}이 기본 배경으로 변경되었습니다.`);
     };
 
     renderHistory();
@@ -825,6 +907,7 @@
   applyActiveMedia(true);
   setupEditor();
   startLoop();
+  pollWindowsVirtualDesktop();
 })();
 </script>
 </body>
